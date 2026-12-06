@@ -1,0 +1,80 @@
+name: Build TWRP Motorola Dubai
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /usr/local/lib/android
+          sudo docker system prune -af
+          df -h
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            git curl bc bison flex build-essential \
+            zip unzip gperf gcc-multilib \
+            g++-multilib libxml2-utils \
+            xsltproc libssl-dev liblz4-tool \
+            libncurses5 libtinfo5 \
+            python3 rsync ccache
+
+      - name: Setup repo
+        run: |
+          mkdir -p "$HOME/bin"
+          curl -fL https://storage.googleapis.com/git-repo-downloads/repo \
+            -o "$HOME/bin/repo"
+          chmod +x "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          git config --global user.name "TWRP Builder"
+          git config --global user.email "builder@example.com"
+
+      - name: Initialize TWRP source
+        run: |
+          mkdir -p twrp
+          cd twrp
+          repo init --depth=1 \
+            -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git \
+            -b twrp-12.1
+
+      - name: Sync source
+        run: |
+          cd twrp
+          repo sync -c -j4 --no-tags --no-clone-bundle
+
+      - name: Clone Dubai device tree
+        run: |
+          cd twrp
+          mkdir -p device/motorola
+          git clone --depth=1 \
+            -b android-12.1 \
+            https://github.com/moto-sm7325/android_device_motorola_dubai-twrp.git \
+            device/motorola/dubai
+
+      - name: Build TWRP
+        run: |
+          cd twrp
+          source build/envsetup.sh
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export LC_ALL=C
+          lunch twrp_dubai-eng
+          make -j$(nproc) adbd bootimage
+
+      - name: Upload TWRP image
+        uses: actions/upload-artifact@v4
+        with:
+          name: TWRP-Dubai
+          path: twrp/out/target/product/dubai/boot.img
+          if-no-files-found: error
